@@ -1,0 +1,305 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+go.mod
+handler/response_handler.go
+handler/todo_handler.go
+main.go
+model/todo.go
+service/todo_service.go
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="go.mod">
+module todo-api
+
+go 1.25.0
+</file>
+
+<file path="handler/response_handler.go">
+package handler
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+func JSONError(w http.ResponseWriter, err any, code int) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]any{"error": err, "code": code})
+}
+
+func JSONResponse(w http.ResponseWriter, data any, code int) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(data)
+}
+</file>
+
+<file path="handler/todo_handler.go">
+package handler
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"todo-api/model"
+	"todo-api/service"
+)
+
+type TodoHandler struct {
+	service service.TodoService
+}
+
+func NewTodoHandler(s service.TodoService) *TodoHandler {
+	return  &TodoHandler{service: s}
+}
+
+func (h *TodoHandler) GetAll(w http.ResponseWriter, r *http.Request) {
+	fmt.Println("GET ALL")
+	var completedPtr *bool
+	query := r.URL.Query()
+	queryCompleted := query.Get("completed")
+
+
+	if queryCompleted != "" {
+		completedVal, err := strconv.ParseBool(queryCompleted)
+		if err != nil {
+			JSONError(w, "Invalid completed value", http.StatusBadRequest)
+			return
+		}
+		completedPtr = &completedVal
+	}
+
+	todos := h.service.GetAll(completedPtr)
+	JSONResponse(w, todos, http.StatusOK)
+}
+
+func (h *TodoHandler) GetByID(w http.ResponseWriter, r *http.Request)  {
+	parts := strings.Split(r.URL.Path, "/")
+	id, err := strconv.Atoi(parts[len(parts)-1])
+	if err != nil {
+		JSONError(w, "Invalid Id", http.StatusBadRequest)
+		return
+	}
+	
+	todo, err := h.service.GetByID(id)
+	if err != nil {
+		JSONError(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	
+	JSONResponse(w, todo, http.StatusOK)
+}
+
+
+func (h *TodoHandler) Create(w http.ResponseWriter, r *http.Request)  {
+	var todo model.Todo
+	err := json.NewDecoder(r.Body).Decode(&todo)
+	
+	if err != nil {
+		JSONError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	if todo.Title == "" {
+		JSONError(w, "title is required", http.StatusBadRequest)
+		return
+	}
+
+	
+	createdTodo, err := h.service.Create(todo)
+	if err != nil {
+		JSONError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	JSONResponse(w, createdTodo, http.StatusCreated)
+}
+
+
+func (h *TodoHandler) UpdateByID(w http.ResponseWriter, r *http.Request)  {
+	parts := strings.Split(r.URL.Path, "/")
+	id, err := strconv.Atoi(parts[len(parts)-1])
+	if err != nil {
+		JSONError(w, "Invalid Id", http.StatusBadRequest)
+		return
+	}
+
+	var todo model.Todo
+	if err := json.NewDecoder(r.Body).Decode(&todo); err != nil {
+		JSONError(w, "Invalid body", http.StatusBadRequest)
+		return
+	}
+	
+	updatedTodo, err := h.service.UpdateByID(id, todo)
+	if err != nil {
+		JSONError(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	JSONResponse(w, updatedTodo, http.StatusAccepted)
+}
+</file>
+
+<file path="main.go">
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"todo-api/handler"
+	"todo-api/service"
+)
+
+func main() {
+	svc := service.NewTodoService()
+	h := handler.NewTodoHandler(svc)
+
+	http.HandleFunc("/todos", func(w http.ResponseWriter, r *http.Request) {
+		switch  r.Method {
+		case http.MethodGet:
+			h.GetAll(w, r)
+		case http.MethodPost:
+			h.Create(w, r)
+		default: 
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+
+	http.HandleFunc("/todos/", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			h.GetByID(w, r)
+		case http.MethodPut:
+			h.UpdateByID(w, r)
+		default: 
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+
+
+	fmt.Println("Server berjalan di http://localhost:8081")
+	http.ListenAndServe(":8081", nil)
+}
+</file>
+
+<file path="model/todo.go">
+package model
+
+type Todo struct {
+	ID        int    `json:"id"`
+	Title     string `json:"title"`
+	Completed bool   `json:"completed"`
+}
+</file>
+
+<file path="service/todo_service.go">
+package service
+
+import (
+	"errors"
+	"todo-api/model"
+)
+
+type TodoService interface {
+	GetAll(completed *bool) []model.Todo
+	GetByID(id int) (model.Todo, error)
+	Create(todo model.Todo) (model.Todo, error)
+	UpdateByID(id int, todo model.Todo) (model.Todo, error)
+}
+
+type todoService struct {
+	todos []model.Todo
+	nextID int
+}
+
+func NewTodoService() TodoService {
+	return  &todoService{nextID: 1}
+}
+
+func (s *todoService) GetAll(completed *bool) []model.Todo {
+	var filteredTodos []model.Todo
+	for _, t := range s.todos {
+		if completed == nil || t.Completed == *completed {
+			filteredTodos = append(filteredTodos, t)
+		}
+	}
+	return filteredTodos
+}
+
+func (s *todoService) GetByID(id int) (model.Todo, error) {
+	for _, t := range s.todos {
+		if t.ID == id {
+			return  t, nil
+		}
+	}
+
+	return  model.Todo{}, errors.New("Todo Not Found")
+}
+
+func (s *todoService) Create(todo model.Todo) (model.Todo, error) {
+	todo.ID = s.nextID
+	s.nextID++
+	s.todos = append(s.todos, todo)
+	return todo, nil
+}
+
+func (s *todoService) UpdateByID(id int, todo model.Todo) (model.Todo, error) {
+	for i, t := range s.todos {
+		if t.ID == id {
+			s.todos[i].Completed = todo.Completed
+			return  s.todos[i], nil
+		}
+	}
+
+	return  model.Todo{}, errors.New("Todo Not Found")
+}
+</file>
+
+</files>
